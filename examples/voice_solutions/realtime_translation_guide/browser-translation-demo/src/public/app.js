@@ -1,5 +1,15 @@
 import { buildAudioMixState } from "/audio-mix.js";
-import { buildDisplayMediaOptions } from "/capture-options.js";
+import {
+  buildDisplayMediaOptions,
+  buildUserMediaOptions,
+} from "/capture-options.js";
+import {
+  hasBlackHoleInput,
+  pickDefaultInput,
+  pickDefaultOutput,
+  selectableInputs,
+  selectableOutputs,
+} from "/audio-devices.js";
 
 const TRANSLATION_CALL_URL =
   "https://api.openai.com/v1/realtime/translations/calls";
@@ -8,6 +18,15 @@ const OUTPUT_TRANSCRIPT_EVENTS = new Set(["session.output_transcript.delta"]);
 const INPUT_TRANSCRIPT_EVENTS = new Set(["session.input_transcript.delta"]);
 
 const targetLanguage = document.querySelector("#targetLanguage");
+const captureMode = document.querySelector("#captureMode");
+const inputDevice = document.querySelector("#inputDevice");
+const outputDevice = document.querySelector("#outputDevice");
+const inputDeviceField = document.querySelector("#inputDeviceField");
+const outputDeviceField = document.querySelector("#outputDeviceField");
+const deviceHint = document.querySelector("#deviceHint");
+const inputMeterLabel = document.querySelector("#inputMeterLabel");
+const tabSteps = document.querySelector("#tabSteps");
+const deviceSteps = document.querySelector("#deviceSteps");
 const startButton = document.querySelector("#startButton");
 const stopButton = document.querySelector("#stopButton");
 const audioMix = document.querySelector("#audioMix");
@@ -38,22 +57,47 @@ let meterTimer = null;
 let sourceAudio = null;
 let translatedAudio = null;
 let diagnostics = createEmptyDiagnostics();
+let devicesLoaded = false;
 
 applyAudioMix();
+applyCaptureMode();
 
 audioMix.addEventListener("input", () => {
   applyAudioMix();
+});
+
+captureMode.addEventListener("change", () => {
+  applyCaptureMode();
+  if (isDeviceMode() && !devicesLoaded) {
+    void loadAudioDevices();
+  } else {
+    updateStartAvailability();
+  }
+});
+
+inputDevice.addEventListener("change", updateStartAvailability);
+outputDevice.addEventListener("change", updateStartAvailability);
+
+navigator.mediaDevices?.addEventListener?.("devicechange", () => {
+  if (isDeviceMode() && devicesLoaded && !captureStream) {
+    void loadAudioDevices();
+  }
 });
 
 startButton.addEventListener("click", async () => {
   clearTranscript();
   resetDiagnostics();
   setControls({ running: true });
-  setStatus("Pick a browser tab with audio", "idle");
+  setStatus(
+    isDeviceMode() ? "Opening input device" : "Pick a browser tab with audio",
+    "idle",
+  );
 
   try {
-    captureStream = await captureTabAudio();
-    startSourceAudio(captureStream);
+    captureStream = isDeviceMode()
+      ? await captureDeviceAudio()
+      : await captureTabAudio();
+    await startSourceAudio(captureStream);
     startInputMeter(captureStream);
 
     setStatus("Creating Realtime Translation session", "idle");
@@ -95,6 +139,7 @@ async function connectRealtimeTranslation(session, stream) {
   translatedAudio = new Audio();
   translatedAudio.autoplay = true;
   translatedAudio.playsInline = true;
+  await applyOutputSink(translatedAudio);
   applyAudioMix();
 
   peerConnection.onconnectionstatechange = () => {
@@ -173,6 +218,129 @@ async function connectRealtimeTranslation(session, stream) {
   logEvent("webrtc.offer", `connected for ${session.targetLanguage}`);
 }
 
+function isDeviceMode() {
+  return captureMode.value === "device";
+}
+
+function applyCaptureMode() {
+  const deviceMode = isDeviceMode();
+
+  inputDeviceField.hidden = !deviceMode;
+  outputDeviceField.hidden = !deviceMode;
+  deviceHint.hidden = !deviceMode || !deviceHint.textContent;
+  tabSteps.hidden = deviceMode;
+  deviceSteps.hidden = !deviceMode;
+  inputMeterLabel.textContent = deviceMode
+    ? "Captured system audio"
+    : "Captured tab audio";
+  startButton.textContent = deviceMode
+    ? "Start translating system audio"
+    : "Choose tab to start translating";
+}
+
+// Leaves the device selects empty on failure, which keeps the start button
+// disabled through updateStartAvailability().
+async function loadAudioDevices() {
+  try {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      throw new Error("This browser cannot enumerate audio devices.");
+    }
+
+    // Device labels are blank until microphone permission is granted, and the
+    // labels are the only way to find BlackHole. This probe stream exists purely
+    // to unlock them.
+    const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+    probe.getTracks().forEach((track) => track.stop());
+
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    fillDeviceSelect(
+      inputDevice,
+      selectableInputs(devices),
+      pickDefaultInput(devices),
+    );
+    fillDeviceSelect(
+      outputDevice,
+      selectableOutputs(devices),
+      pickDefaultOutput(devices),
+    );
+    devicesLoaded = true;
+
+    if (!hasBlackHoleInput(devices)) {
+      setDeviceHint(
+        "BlackHole was not detected. Install it with `brew install blackhole-2ch`, then set the macOS output device to BlackHole 2ch. See the README.",
+      );
+    } else if (outputDevice.options.length === 0) {
+      setDeviceHint("No output device is available for translated audio.");
+    } else {
+      setDeviceHint("");
+    }
+  } catch (error) {
+    setDeviceHint(`Could not list audio devices: ${error.message}`);
+  } finally {
+    updateStartAvailability();
+  }
+}
+
+function fillDeviceSelect(select, devices, defaultDeviceId) {
+  select.replaceChildren();
+
+  for (const device of devices) {
+    const option = document.createElement("option");
+    option.value = device.deviceId;
+    option.textContent = device.label || device.deviceId;
+    select.append(option);
+  }
+
+  if (defaultDeviceId) {
+    select.value = defaultDeviceId;
+  }
+}
+
+function setDeviceHint(message) {
+  deviceHint.textContent = message;
+  deviceHint.hidden = !message || !isDeviceMode();
+}
+
+function updateStartAvailability() {
+  startButton.disabled = isDeviceMode()
+    ? !inputDevice.value || !outputDevice.value
+    : false;
+}
+
+async function captureDeviceAudio() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("This browser does not support audio device capture.");
+  }
+
+  if (!inputDevice.value) {
+    throw new Error("Pick an input device such as BlackHole 2ch.");
+  }
+
+  const stream = await navigator.mediaDevices.getUserMedia(
+    buildUserMediaOptions(inputDevice.value),
+  );
+
+  const audioTracks = stream.getAudioTracks();
+  if (audioTracks.length === 0) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error("The selected input device produced no audio track.");
+  }
+
+  audioTracks[0].addEventListener(
+    "ended",
+    () => {
+      void stop("Input device stopped", "idle");
+    },
+    { once: true },
+  );
+
+  const label = audioTracks[0].label || inputDevice.value;
+  captureState.textContent = `device=${label}, audio=${audioTracks[0].readyState}`;
+  logEvent("capture.started", `input device=${label}`);
+
+  return stream;
+}
+
 async function captureTabAudio() {
   if (!navigator.mediaDevices?.getDisplayMedia) {
     throw new Error("This browser does not support tab audio capture.");
@@ -235,16 +403,40 @@ function startInputMeter(stream) {
   }, 100);
 }
 
-function startSourceAudio(stream) {
+async function startSourceAudio(stream) {
   sourceAudio = new Audio();
   sourceAudio.autoplay = true;
   sourceAudio.playsInline = true;
   sourceAudio.srcObject = stream;
+  await applyOutputSink(sourceAudio);
   applyAudioMix();
 
   void sourceAudio.play().catch((error) => {
     logEvent("source.audio.play", error.message);
   });
+}
+
+// In device mode the macOS output device is BlackHole itself, so anything left
+// on the default sink would be captured and translated again. Routing playback
+// to a real output breaks that loop, and a failure here must stop the run
+// rather than fall back to the default sink.
+async function applyOutputSink(element) {
+  if (!isDeviceMode()) {
+    return;
+  }
+
+  const sinkId = outputDevice.value;
+  if (!sinkId) {
+    throw new Error("Pick an output device for translated audio.");
+  }
+
+  if (typeof element.setSinkId !== "function") {
+    throw new Error(
+      "This browser cannot route audio to a chosen output device (setSinkId).",
+    );
+  }
+
+  await element.setSinkId(sinkId);
 }
 
 function applyAudioMix() {
@@ -350,6 +542,13 @@ function setControls({ running }) {
   startButton.disabled = running;
   stopButton.disabled = !running;
   targetLanguage.disabled = running;
+  captureMode.disabled = running;
+  inputDevice.disabled = running;
+  outputDevice.disabled = running;
+
+  if (!running) {
+    updateStartAvailability();
+  }
 }
 
 function setStatus(message, state) {

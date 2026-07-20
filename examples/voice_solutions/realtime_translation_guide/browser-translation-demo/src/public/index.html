@@ -26,6 +26,30 @@
         </div>
       </section>
 
+      <section class="source-dock" aria-label="Audio source">
+        <div class="source-row">
+          <div class="dock-section field">
+            <label for="captureMode">Audio source</label>
+            <select id="captureMode">
+              <option value="tab">Chrome tab</option>
+              <option value="device">System audio (BlackHole)</option>
+            </select>
+          </div>
+
+          <div class="dock-section field" id="inputDeviceField" hidden>
+            <label for="inputDevice">Input device</label>
+            <select id="inputDevice"></select>
+          </div>
+
+          <div class="dock-section field" id="outputDeviceField" hidden>
+            <label for="outputDevice">Play translation to</label>
+            <select id="outputDevice"></select>
+          </div>
+        </div>
+
+        <p class="device-hint" id="deviceHint" hidden></p>
+      </section>
+
       <section class="control-dock" aria-label="Translation controls">
         <div class="dock-section field">
           <label for="targetLanguage">Target language</label>
@@ -77,7 +101,7 @@
 
       <section class="meters" aria-label="Audio status">
         <div class="meter-card">
-          <span>Captured tab audio</span>
+          <span id="inputMeterLabel">Captured tab audio</span>
           <meter id="inputMeter" min="0" max="1" value="0"></meter>
         </div>
         <div class="meter-card">
@@ -89,10 +113,15 @@
       <section class="workspace">
         <article class="guide-card">
           <h2>How to test</h2>
-          <ol>
+          <ol id="tabSteps">
             <li>Open any browser tab that is playing audio.</li>
             <li>Return here and choose that tab from the browser picker.</li>
             <li>Enable tab audio in the picker, then listen for translation.</li>
+          </ol>
+          <ol id="deviceSteps" hidden>
+            <li>Install BlackHole 2ch, then set the macOS output device to it.</li>
+            <li>Pick BlackHole as the input and your speakers as the output.</li>
+            <li>Play audio anywhere on the Mac, then listen for translation.</li>
           </ol>
           <dl class="diagnostics">
             <div>

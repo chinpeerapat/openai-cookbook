@@ -180,6 +180,34 @@ article {
   background: #fbfbfa;
 }
 
+/* Author display rules such as .field outrank the user agent's
+   [hidden] { display: none }, so restate it here. */
+[hidden] {
+  display: none !important;
+}
+
+.source-dock {
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 12px;
+  background: #fbfbfa;
+}
+
+.source-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.device-hint {
+  margin: 4px 0 0;
+  padding: 0 16px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
 .dock-section {
   min-width: 0;
   padding: 16px;
