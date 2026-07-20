@@ -1,12 +1,19 @@
 import { buildAudioMixState } from "/audio-mix.js";
-import { buildDisplayMediaOptions } from "/capture-options.js";
+import {
+  BLACKHOLE_DEVICE_LABEL,
+  captureBlackHoleAudio,
+} from "/audio-input.js";
+import { captureDisplayAudio } from "/display-input.js";
 
 const TRANSLATION_CALL_URL =
   "https://api.openai.com/v1/realtime/translations/calls";
 
 const OUTPUT_TRANSCRIPT_EVENTS = new Set(["session.output_transcript.delta"]);
 const INPUT_TRANSCRIPT_EVENTS = new Set(["session.input_transcript.delta"]);
+const DISPLAY_SOURCE = "display";
+const BLACKHOLE_SOURCE = "blackhole";
 
+const audioSource = document.querySelector("#audioSource");
 const targetLanguage = document.querySelector("#targetLanguage");
 const startButton = document.querySelector("#startButton");
 const stopButton = document.querySelector("#stopButton");
@@ -27,10 +34,12 @@ const peakInputLevel = document.querySelector("#peakInputLevel");
 const outputAudioDeltas = document.querySelector("#outputAudioDeltas");
 const transcriptDeltas = document.querySelector("#transcriptDeltas");
 const lastEventType = document.querySelector("#lastEventType");
+const inputMeterLabel = document.querySelector("#inputMeterLabel");
+const guideSteps = document.querySelector("#guideSteps");
 
 let peerConnection = null;
 let dataChannel = null;
-let captureStream = null;
+let inputStream = null;
 let meterContext = null;
 let meterSource = null;
 let meterAnalyser = null;
@@ -40,29 +49,45 @@ let translatedAudio = null;
 let diagnostics = createEmptyDiagnostics();
 
 applyAudioMix();
+updateSourceUi();
 
 audioMix.addEventListener("input", () => {
   applyAudioMix();
+});
+
+audioSource.addEventListener("change", () => {
+  updateSourceUi();
 });
 
 startButton.addEventListener("click", async () => {
   clearTranscript();
   resetDiagnostics();
   setControls({ running: true });
-  setStatus("Pick a browser tab with audio", "idle");
+  const source = audioSource.value;
+  setStatus(
+    source === DISPLAY_SOURCE
+      ? "Choose a window, screen, or tab"
+      : `Connecting to ${BLACKHOLE_DEVICE_LABEL}`,
+    "idle",
+  );
 
   try {
-    captureStream = await captureTabAudio();
-    startSourceAudio(captureStream);
-    startInputMeter(captureStream);
+    inputStream = await captureSelectedInput(source);
+    startSourceAudio(inputStream);
+    startInputMeter(inputStream);
 
     setStatus("Creating Realtime Translation session", "idle");
     const session = await createSession(targetLanguage.value);
 
     setStatus("Connecting WebRTC", "idle");
-    await connectRealtimeTranslation(session, captureStream);
+    await connectRealtimeTranslation(session, inputStream);
 
-    setStatus("Translating tab audio", "live");
+    setStatus(
+      source === DISPLAY_SOURCE
+        ? "Translating shared audio"
+        : "Translating BlackHole",
+      "live",
+    );
   } catch (error) {
     logEvent("error", error instanceof Error ? error.message : String(error));
     await stop("Stopped after startup error", "error");
@@ -173,45 +198,69 @@ async function connectRealtimeTranslation(session, stream) {
   logEvent("webrtc.offer", `connected for ${session.targetLanguage}`);
 }
 
-async function captureTabAudio() {
-  if (!navigator.mediaDevices?.getDisplayMedia) {
-    throw new Error("This browser does not support tab audio capture.");
-  }
-
-  const supportedConstraints =
-    navigator.mediaDevices.getSupportedConstraints?.() ?? {};
-  const stream = await navigator.mediaDevices.getDisplayMedia(
-    buildDisplayMediaOptions(supportedConstraints),
-  );
-
+async function captureBlackHoleInput() {
+  const stream = await captureBlackHoleAudio(navigator.mediaDevices);
   const audioTracks = stream.getAudioTracks();
-  const videoTracks = stream.getVideoTracks();
 
   if (audioTracks.length === 0) {
     stream.getTracks().forEach((track) => track.stop());
-    throw new Error("No tab audio was shared. Pick a Chrome tab and enable tab audio.");
+    throw new Error(`${BLACKHOLE_DEVICE_LABEL} returned no audio track.`);
   }
 
   audioTracks[0].addEventListener(
     "ended",
     () => {
-      void stop("Tab audio sharing ended", "idle");
+      void stop(`${BLACKHOLE_DEVICE_LABEL} capture ended`, "idle");
     },
     { once: true },
   );
 
   const audioSettings = audioTracks[0].getSettings?.() ?? {};
-  const suppressed =
-    typeof audioSettings.suppressLocalAudioPlayback === "boolean"
-      ? String(audioSettings.suppressLocalAudioPlayback)
-      : "unknown";
-  captureState.textContent = `audio=${audioTracks[0].readyState}, video=${videoTracks.length}, suppressed=${suppressed}`;
+  const channelCount = audioSettings.channelCount ?? "unknown";
+  const sampleRate = audioSettings.sampleRate ?? "unknown";
+  captureState.textContent = `${BLACKHOLE_DEVICE_LABEL}, ${channelCount} ch, ${sampleRate} Hz`;
   logEvent(
     "capture.started",
-    `audio tracks=${audioTracks.length}, video tracks=${videoTracks.length}, suppressed=${suppressed}`,
+    `device=${audioTracks[0].label || BLACKHOLE_DEVICE_LABEL}, channels=${channelCount}, sample rate=${sampleRate}`,
   );
 
   return stream;
+}
+
+async function captureDisplayInput() {
+  const stream = await captureDisplayAudio(navigator.mediaDevices);
+  const audioTrack = stream.getAudioTracks()[0];
+  const videoTrack = stream.getVideoTracks()[0];
+  const audioSettings = audioTrack.getSettings?.() ?? {};
+  const videoSettings = videoTrack?.getSettings?.() ?? {};
+  const surface = videoSettings.displaySurface ?? "shared source";
+  const sampleRate = audioSettings.sampleRate ?? "unknown";
+
+  (videoTrack ?? audioTrack).addEventListener(
+    "ended",
+    () => {
+      void stop("Display sharing ended", "idle");
+    },
+    { once: true },
+  );
+
+  captureState.textContent = `${surface}, ${sampleRate} Hz`;
+  logEvent(
+    "capture.started",
+    `source=${surface}, device=${audioTrack.label || "shared audio"}, sample rate=${sampleRate}`,
+  );
+
+  return stream;
+}
+
+function captureSelectedInput(source) {
+  if (source === DISPLAY_SOURCE) {
+    return captureDisplayInput();
+  }
+  if (source === BLACKHOLE_SOURCE) {
+    return captureBlackHoleInput();
+  }
+  throw new Error(`Unsupported audio source: ${source}`);
 }
 
 function startInputMeter(stream) {
@@ -331,8 +380,8 @@ async function stop(message, state = "idle") {
   }
   sourceAudio = null;
 
-  captureStream?.getTracks().forEach((track) => track.stop());
-  captureStream = null;
+  inputStream?.getTracks().forEach((track) => track.stop());
+  inputStream = null;
 
   if (translatedAudio) {
     translatedAudio.pause();
@@ -349,7 +398,38 @@ async function stop(message, state = "idle") {
 function setControls({ running }) {
   startButton.disabled = running;
   stopButton.disabled = !running;
+  audioSource.disabled = running;
   targetLanguage.disabled = running;
+}
+
+function updateSourceUi() {
+  const displayMode = audioSource.value === DISPLAY_SOURCE;
+  startButton.textContent = displayMode
+    ? "Choose source and start"
+    : "Start translating BlackHole";
+  inputMeterLabel.textContent = displayMode
+    ? "Shared source audio"
+    : `${BLACKHOLE_DEVICE_LABEL} input`;
+
+  const steps = displayMode
+    ? [
+        "Allow Chrome in macOS Screen & System Audio Recording settings.",
+        "Click Start and choose a browser tab, application window, or entire screen.",
+        "Enable Share audio in the picker when Chrome offers it.",
+      ]
+    : [
+        `Route the source application's audio to ${BLACKHOLE_DEVICE_LABEL}.`,
+        "Click Start and allow microphone access when prompted.",
+        "Keep Chrome output off BlackHole to avoid an audio loop.",
+      ];
+
+  guideSteps.replaceChildren(
+    ...steps.map((text) => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      return item;
+    }),
+  );
 }
 
 function setStatus(message, state) {

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>In-browser Realtime Translation</title>
+    <title>Realtime Audio Translation</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -11,10 +11,10 @@
       <section class="hero">
         <div>
           <p class="eyebrow">Browser demo</p>
-          <h1>In-browser Realtime Translation</h1>
+          <h1>Realtime Audio Translation</h1>
           <p class="summary">
-            Capture audio from a browser tab, send it to Realtime Translation
-            over WebRTC, and play translated speech back locally.
+            Capture audio from a tab, window, screen, or BlackHole 2ch, send it
+            to Realtime Translation over WebRTC, and play translated speech.
           </p>
         </div>
         <div class="status-card" aria-live="polite">
@@ -27,6 +27,14 @@
       </section>
 
       <section class="control-dock" aria-label="Translation controls">
+        <div class="dock-section field">
+          <label for="audioSource">Audio source</label>
+          <select id="audioSource">
+            <option value="display">Window / screen / tab</option>
+            <option value="blackhole">BlackHole 2ch</option>
+          </select>
+        </div>
+
         <div class="dock-section field">
           <label for="targetLanguage">Target language</label>
           <select id="targetLanguage">
@@ -67,7 +75,7 @@
 
         <div class="dock-section button-row">
           <button id="startButton" type="button">
-            Choose tab to start translating
+            Choose source and start
           </button>
           <button id="stopButton" type="button" class="secondary" disabled>
             Stop
@@ -77,7 +85,7 @@
 
       <section class="meters" aria-label="Audio status">
         <div class="meter-card">
-          <span>Captured tab audio</span>
+          <span id="inputMeterLabel">Shared source audio</span>
           <meter id="inputMeter" min="0" max="1" value="0"></meter>
         </div>
         <div class="meter-card">
@@ -89,10 +97,10 @@
       <section class="workspace">
         <article class="guide-card">
           <h2>How to test</h2>
-          <ol>
-            <li>Open any browser tab that is playing audio.</li>
-            <li>Return here and choose that tab from the browser picker.</li>
-            <li>Enable tab audio in the picker, then listen for translation.</li>
+          <ol id="guideSteps">
+            <li>Allow Chrome in macOS Screen &amp; System Audio Recording settings.</li>
+            <li>Click Start and choose a browser tab, application window, or entire screen.</li>
+            <li>Enable Share audio in the picker when Chrome offers it.</li>
           </ol>
           <dl class="diagnostics">
             <div>

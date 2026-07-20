@@ -25,9 +25,9 @@ test("serves the browser app from the root route", async () => {
 
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") ?? "", /text\/html/);
-    assert.match(body, /In-browser Realtime Translation/);
-    assert.match(body, /Choose tab to start translating/);
-    assert.doesNotMatch(body, /Start translating</);
+    assert.match(body, /Realtime Audio Translation/);
+    assert.match(body, /Window \/ screen \/ tab/);
+    assert.match(body, /Choose source and start/);
     assert.doesNotMatch(body, /OpenAI Developers/);
     assert.doesNotMatch(body, /class="topbar"/);
     assert.doesNotMatch(body, /Open a tab that is already playing audio/);
@@ -56,6 +56,8 @@ test("serves browser app code that connects to translation over WebRTC", async (
     assert.equal(response.status, 200);
     assert.match(body, /RTCPeerConnection/);
     assert.match(body, /realtime\/translations\/calls/);
+    assert.match(body, /captureBlackHoleAudio/);
+    assert.match(body, /captureDisplayAudio/);
     assert.doesNotMatch(body, /new WebSocket/);
   });
 });
