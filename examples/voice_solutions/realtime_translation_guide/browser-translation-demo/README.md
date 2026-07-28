@@ -59,11 +59,23 @@ installed and does not appear, restart the Mac first.
 
 ## Audio mix
 
-The app includes an Audio mix slider for balancing translated speech with the
-original captured audio. By default, it plays 85% translated audio and 15%
-original audio, matching the LiveKit demo. In BlackHole mode, do not route
-Chrome's output back to BlackHole while source monitoring is active, because
-that creates a feedback loop.
+The Audio mix slider crossfades translated speech against the original captured
+audio: the dominant side stays at full gain and only the quieter side is
+attenuated. The default 85% setting plays the translation at full level with the
+original ducked to 30%.
+
+Both streams run through Web Audio gain nodes rather than `HTMLMediaElement`
+volume, so the Translated boost slider can push the translation up to 4x — past
+the 1.0 cap a media element imposes. A limiter on the mix keeps a boosted
+translation from clipping.
+
+In window, screen, and tab mode the capture requests
+`suppressLocalAudioPlayback`, which stops Chrome from also playing the captured
+source straight to the speakers. Without it the original audio reaches your ears
+on a second path the mix slider cannot touch, and it drowns out the translation.
+
+In BlackHole mode, do not route Chrome's output back to BlackHole while source
+monitoring is active, because that creates a feedback loop.
 
 ## Validation
 

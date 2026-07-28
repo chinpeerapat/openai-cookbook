@@ -4,6 +4,10 @@ export function buildDisplayMediaOptions() {
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
+      // Stop Chrome from also playing the captured source straight to the
+      // speakers. Without this the original audio has two paths: the one this
+      // app can attenuate, and an uncontrollable one at full volume.
+      suppressLocalAudioPlayback: true,
     },
     video: true,
     preferCurrentTab: false,

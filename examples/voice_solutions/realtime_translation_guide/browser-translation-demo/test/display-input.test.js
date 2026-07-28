@@ -23,6 +23,7 @@ test("buildDisplayMediaOptions requests tabs, windows, screens, and audio", () =
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
+      suppressLocalAudioPlayback: true,
     },
     video: true,
     preferCurrentTab: false,
@@ -33,6 +34,10 @@ test("buildDisplayMediaOptions requests tabs, windows, screens, and audio", () =
     windowAudio: "system",
   });
   assert.equal(Object.hasOwn(options, "displaySurface"), false);
+});
+
+test("buildDisplayMediaOptions silences the browser's own copy of the source", () => {
+  assert.equal(buildDisplayMediaOptions().audio.suppressLocalAudioPlayback, true);
 });
 
 test("captureDisplayAudio returns a selected source with audio", async () => {

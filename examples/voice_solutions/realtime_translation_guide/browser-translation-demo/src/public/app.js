@@ -18,7 +18,9 @@ const targetLanguage = document.querySelector("#targetLanguage");
 const startButton = document.querySelector("#startButton");
 const stopButton = document.querySelector("#stopButton");
 const audioMix = document.querySelector("#audioMix");
+const translatedBoost = document.querySelector("#translatedBoost");
 const mixValue = document.querySelector("#mixValue");
+const boostValue = document.querySelector("#boostValue");
 const originalMixLabel = document.querySelector("#originalMixLabel");
 const translatedMixLabel = document.querySelector("#translatedMixLabel");
 const statusDot = document.querySelector("#statusDot");
@@ -46,12 +48,22 @@ let meterAnalyser = null;
 let meterTimer = null;
 let sourceAudio = null;
 let translatedAudio = null;
+let playbackContext = null;
+let playbackLimiter = null;
+let sourceGain = null;
+let translatedGain = null;
+let sourceGraphNode = null;
+let translatedGraphNode = null;
 let diagnostics = createEmptyDiagnostics();
 
 applyAudioMix();
 updateSourceUi();
 
 audioMix.addEventListener("input", () => {
+  applyAudioMix();
+});
+
+translatedBoost.addEventListener("input", () => {
   applyAudioMix();
 });
 
@@ -144,6 +156,12 @@ async function connectRealtimeTranslation(session, stream) {
     diagnostics.remoteAudioTracks += 1;
     outputAudioDeltas.textContent = String(diagnostics.remoteAudioTracks);
     translatedAudio.srcObject = streams[0];
+    translatedGraphNode = routeThroughPlaybackGraph(
+      streams[0],
+      translatedGraphNode,
+      () => translatedGain,
+      translatedAudio,
+    );
     applyAudioMix();
     void translatedAudio.play().catch((error) => {
       logEvent("audio.play", error.message);
@@ -289,6 +307,12 @@ function startSourceAudio(stream) {
   sourceAudio.autoplay = true;
   sourceAudio.playsInline = true;
   sourceAudio.srcObject = stream;
+  sourceGraphNode = routeThroughPlaybackGraph(
+    stream,
+    sourceGraphNode,
+    () => sourceGain,
+    sourceAudio,
+  );
   applyAudioMix();
 
   void sourceAudio.play().catch((error) => {
@@ -296,19 +320,77 @@ function startSourceAudio(stream) {
   });
 }
 
+// Element volume is capped at 1.0, so the translation can never be made louder
+// than the source. Routing both streams through gain nodes lifts that cap; a
+// limiter on the sum keeps a boosted translation from clipping.
+function ensurePlaybackGraph() {
+  if (playbackContext && playbackContext.state !== "closed") {
+    if (playbackContext.state === "suspended") {
+      void playbackContext.resume();
+    }
+    return playbackContext;
+  }
+
+  playbackContext = new AudioContext();
+  playbackLimiter = playbackContext.createDynamicsCompressor();
+  playbackLimiter.threshold.value = -6;
+  playbackLimiter.knee.value = 0;
+  playbackLimiter.ratio.value = 20;
+  playbackLimiter.attack.value = 0.003;
+  playbackLimiter.release.value = 0.25;
+  playbackLimiter.connect(playbackContext.destination);
+
+  sourceGain = playbackContext.createGain();
+  sourceGain.connect(playbackLimiter);
+  translatedGain = playbackContext.createGain();
+  translatedGain.connect(playbackLimiter);
+
+  return playbackContext;
+}
+
+// The element stays attached (and muted) so the stream keeps flowing; the
+// audible path is the gain node. Falls back to element playback if Web Audio
+// is unavailable.
+function routeThroughPlaybackGraph(stream, previousNode, getGain, element) {
+  previousNode?.disconnect();
+
+  try {
+    const context = ensurePlaybackGraph();
+    const node = context.createMediaStreamSource(stream);
+    node.connect(getGain());
+    element.muted = true;
+    return node;
+  } catch (error) {
+    logEvent("audio.graph", `falling back to element volume: ${error.message}`);
+    element.muted = false;
+    return null;
+  }
+}
+
+function setGain(node, value) {
+  node.gain.setTargetAtTime(value, node.context.currentTime, 0.02);
+}
+
 function applyAudioMix() {
-  const mix = buildAudioMixState(audioMix.value);
+  const mix = buildAudioMixState(audioMix.value, translatedBoost.value);
 
   audioMix.value = String(mix.translatedPercent);
+  translatedBoost.value = String(mix.boostPercent);
   mixValue.textContent = mix.valueLabel;
+  boostValue.textContent = mix.boostLabel;
   originalMixLabel.textContent = mix.originalLabel;
   translatedMixLabel.textContent = mix.translatedLabel;
 
-  if (sourceAudio) {
-    sourceAudio.volume = mix.originalVolume;
+  if (sourceGraphNode && sourceGain) {
+    setGain(sourceGain, mix.originalVolume);
+  } else if (sourceAudio) {
+    sourceAudio.volume = Math.min(1, mix.originalVolume);
   }
-  if (translatedAudio) {
-    translatedAudio.volume = mix.translatedVolume;
+
+  if (translatedGraphNode && translatedGain) {
+    setGain(translatedGain, mix.translatedVolume);
+  } else if (translatedAudio) {
+    translatedAudio.volume = Math.min(1, mix.translatedVolume);
   }
 }
 
@@ -388,6 +470,23 @@ async function stop(message, state = "idle") {
     translatedAudio.srcObject = null;
   }
   translatedAudio = null;
+
+  sourceGraphNode?.disconnect();
+  translatedGraphNode?.disconnect();
+  sourceGraphNode = null;
+  translatedGraphNode = null;
+
+  sourceGain?.disconnect();
+  translatedGain?.disconnect();
+  playbackLimiter?.disconnect();
+  sourceGain = null;
+  translatedGain = null;
+  playbackLimiter = null;
+
+  if (playbackContext && playbackContext.state !== "closed") {
+    await playbackContext.close();
+  }
+  playbackContext = null;
 
   inputMeter.value = 0;
   queueProgress.value = 0;
