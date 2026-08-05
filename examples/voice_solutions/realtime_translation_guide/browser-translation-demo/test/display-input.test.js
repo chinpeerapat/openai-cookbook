@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   buildDisplayMediaOptions,
   captureDisplayAudio,
+  describeFeedbackRisk,
+  isLocalPlaybackSuppressed,
 } from "../src/public/display-input.js";
 
 function mockTrack() {
@@ -23,6 +25,7 @@ test("buildDisplayMediaOptions requests tabs, windows, screens, and audio", () =
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
+      suppressLocalAudioPlayback: true,
     },
     video: true,
     preferCurrentTab: false,
@@ -72,4 +75,33 @@ test("captureDisplayAudio stops a selected source that has no audio", async () =
 
 test("captureDisplayAudio rejects unsupported browsers", async () => {
   await assert.rejects(captureDisplayAudio({}), /does not support/i);
+});
+
+test("isLocalPlaybackSuppressed only trusts a suppressed tab capture", () => {
+  assert.equal(
+    isLocalPlaybackSuppressed(
+      { suppressLocalAudioPlayback: true },
+      { displaySurface: "browser" },
+    ),
+    true,
+  );
+  assert.equal(
+    isLocalPlaybackSuppressed({}, { displaySurface: "browser" }),
+    false,
+  );
+  assert.equal(
+    isLocalPlaybackSuppressed(
+      { suppressLocalAudioPlayback: true },
+      { displaySurface: "monitor" },
+    ),
+    false,
+  );
+  assert.equal(isLocalPlaybackSuppressed(undefined, undefined), false);
+});
+
+test("describeFeedbackRisk warns for system audio surfaces only", () => {
+  assert.equal(describeFeedbackRisk({ displaySurface: "browser" }), null);
+  assert.match(describeFeedbackRisk({ displaySurface: "monitor" }), /^Screen/);
+  assert.match(describeFeedbackRisk({ displaySurface: "window" }), /^Window/);
+  assert.match(describeFeedbackRisk(undefined), /headphones/);
 });

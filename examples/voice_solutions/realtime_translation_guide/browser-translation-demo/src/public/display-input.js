@@ -4,6 +4,7 @@ export function buildDisplayMediaOptions() {
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
+      suppressLocalAudioPlayback: true,
     },
     video: true,
     preferCurrentTab: false,
@@ -13,6 +14,25 @@ export function buildDisplayMediaOptions() {
     systemAudio: "include",
     windowAudio: "system",
   };
+}
+
+// Only a captured tab can have its own speaker output suppressed by Chrome.
+// Window and screen captures pull system audio, so the source stays audible
+// locally and anything this page plays is recaptured by the input stream.
+export function isLocalPlaybackSuppressed(audioSettings, videoSettings) {
+  if (videoSettings?.displaySurface !== "browser") {
+    return false;
+  }
+  return audioSettings?.suppressLocalAudioPlayback === true;
+}
+
+export function describeFeedbackRisk(videoSettings) {
+  const surface = videoSettings?.displaySurface;
+  if (surface === "browser") {
+    return null;
+  }
+  const label = surface === "monitor" ? "Screen" : "Window";
+  return `${label} capture records system audio, so speaker output loops back into the translation. Use headphones.`;
 }
 
 export async function captureDisplayAudio(mediaDevices) {

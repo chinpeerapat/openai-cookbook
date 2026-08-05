@@ -3,7 +3,11 @@ import {
   BLACKHOLE_DEVICE_LABEL,
   captureBlackHoleAudio,
 } from "/audio-input.js";
-import { captureDisplayAudio } from "/display-input.js";
+import {
+  captureDisplayAudio,
+  describeFeedbackRisk,
+  isLocalPlaybackSuppressed,
+} from "/display-input.js";
 
 const TRANSLATION_CALL_URL =
   "https://api.openai.com/v1/realtime/translations/calls";
@@ -46,6 +50,7 @@ let meterAnalyser = null;
 let meterTimer = null;
 let sourceAudio = null;
 let translatedAudio = null;
+let sourceMonitorEnabled = true;
 let diagnostics = createEmptyDiagnostics();
 
 applyAudioMix();
@@ -62,6 +67,7 @@ audioSource.addEventListener("change", () => {
 startButton.addEventListener("click", async () => {
   clearTranscript();
   resetDiagnostics();
+  sourceMonitorEnabled = true;
   setControls({ running: true });
   const source = audioSource.value;
   setStatus(
@@ -236,6 +242,20 @@ async function captureDisplayInput() {
   const surface = videoSettings.displaySurface ?? "shared source";
   const sampleRate = audioSettings.sampleRate ?? "unknown";
 
+  // Play the captured audio locally only when Chrome muted the source's own
+  // output. Otherwise the source is already audible and a local monitor would
+  // double it, and for system audio it would also feed straight back in.
+  sourceMonitorEnabled = isLocalPlaybackSuppressed(audioSettings, videoSettings);
+  const feedbackRisk = describeFeedbackRisk(videoSettings);
+  if (feedbackRisk) {
+    logEvent("capture.feedback", feedbackRisk);
+  } else if (!sourceMonitorEnabled) {
+    logEvent(
+      "capture.feedback",
+      "Chrome did not suppress the tab's own playback, so the original is monitored by the tab itself.",
+    );
+  }
+
   (videoTrack ?? audioTrack).addEventListener(
     "ended",
     () => {
@@ -301,11 +321,13 @@ function applyAudioMix() {
 
   audioMix.value = String(mix.translatedPercent);
   mixValue.textContent = mix.valueLabel;
-  originalMixLabel.textContent = mix.originalLabel;
+  originalMixLabel.textContent = sourceMonitorEnabled
+    ? mix.originalLabel
+    : "Original plays from the source";
   translatedMixLabel.textContent = mix.translatedLabel;
 
   if (sourceAudio) {
-    sourceAudio.volume = mix.originalVolume;
+    sourceAudio.volume = sourceMonitorEnabled ? mix.originalVolume : 0;
   }
   if (translatedAudio) {
     translatedAudio.volume = mix.translatedVolume;
@@ -389,6 +411,9 @@ async function stop(message, state = "idle") {
   }
   translatedAudio = null;
 
+  sourceMonitorEnabled = true;
+  applyAudioMix();
+
   inputMeter.value = 0;
   queueProgress.value = 0;
   setControls({ running: false });
@@ -416,6 +441,7 @@ function updateSourceUi() {
         "Allow Chrome in macOS Screen & System Audio Recording settings.",
         "Click Start and choose a browser tab, application window, or entire screen.",
         "Enable Share audio in the picker when Chrome offers it.",
+        "Share a tab when you can. Window and screen capture record system audio, so translated speech loops back unless you wear headphones.",
       ]
     : [
         `Route the source application's audio to ${BLACKHOLE_DEVICE_LABEL}.`,
